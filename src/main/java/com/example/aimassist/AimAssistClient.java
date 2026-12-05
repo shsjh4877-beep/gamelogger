@@ -12,6 +12,7 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
@@ -33,6 +34,7 @@ public class AimAssistClient implements ClientModInitializer {
     private static final int ROLL_TICKS = 12;
 
     private static boolean enabled = false;
+    private static boolean targetPlayers = false;
     private static int rollCooldown = 0;
     private static float offYaw = 0f, offPitch = 0f;
     private static KeyBinding toggleKey;
@@ -52,12 +54,24 @@ public class AimAssistClient implements ClientModInitializer {
                         .then(ClientCommandManager.literal("on")
                                 .executes(ctx -> { setEnabled(ctx.getSource(), true); return 1; }))
                         .then(ClientCommandManager.literal("off")
-                                .executes(ctx -> { setEnabled(ctx.getSource(), false); return 1; }))));
+                                .executes(ctx -> { setEnabled(ctx.getSource(), false); return 1; }))
+                        .then(ClientCommandManager.literal("players")
+                                .executes(ctx -> {
+                                    targetPlayers = !targetPlayers;
+                                    ctx.getSource().sendFeedback(
+                                            Text.literal("Players: " + (targetPlayers ? "ON" : "OFF")));
+                                    return 1;
+                                }))));
     }
 
     private static void setEnabled(FabricClientCommandSource source, boolean value) {
         enabled = value;
         source.sendFeedback(Text.literal("AimAssist: " + (enabled ? "ON" : "OFF")));
+    }
+
+    private static boolean isTarget(ClientPlayerEntity self, LivingEntity e) {
+        if (e == self || !e.isAlive()) return false;
+        return e instanceof HostileEntity || (targetPlayers && e instanceof PlayerEntity);
     }
 
     private void onTick(MinecraftClient client) {
@@ -78,10 +92,10 @@ public class AimAssistClient implements ClientModInitializer {
         Vec3d bestPoint = null;
         float bestAngle = MAX_ANGLE;
 
-        for (HostileEntity mob : client.world.getEntitiesByClass(
-                HostileEntity.class,
+        for (LivingEntity mob : client.world.getEntitiesByClass(
+                LivingEntity.class,
                 player.getBoundingBox().expand(RANGE),
-                LivingEntity::isAlive)) {
+                e -> isTarget(player, e))) {
 
             if (!player.canSee(mob)) continue;
 
@@ -134,9 +148,9 @@ public class AimAssistClient implements ClientModInitializer {
     private void tryAttack(MinecraftClient client, ClientPlayerEntity player) {
         if (client.interactionManager == null) return;
         if (!(client.crosshairTarget instanceof EntityHitResult hit)) return;
-        if (!(hit.getEntity() instanceof HostileEntity mob) || !mob.isAlive()) return;
+        if (!(hit.getEntity() instanceof LivingEntity mob) || !isTarget(player, mob)) return;
         if (player.getAttackCooldownProgress(0.5f) < 1.0f) return;
         client.interactionManager.attackEntity(player, mob);
         player.swingHand(Hand.MAIN_HAND);
     }
-            }
+}
