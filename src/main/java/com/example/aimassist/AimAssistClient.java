@@ -1,6 +1,9 @@
 package com.example.aimassist;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
@@ -10,14 +13,18 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
 public class AimAssistClient implements ClientModInitializer {
 
-    private static final boolean SINGLEPLAYER_ONLY = true;
-    private static final double RANGE = 6.0;
+    private static final boolean SINGLEPLAYER_ONLY = false;
+    private static final boolean AUTO_ATTACK = true;
+    private static final double RANGE = 8.0;
     private static final float MAX_ANGLE = 360f;
     private static final float SMOOTH = 0.25f;
     private static final float MISS_CHANCE = 0.25f;
@@ -36,8 +43,21 @@ public class AimAssistClient implements ClientModInitializer {
                 "key.aimassist.toggle",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_R,
-                "category.aimassist"));
+                KeyBinding.Category.create(Identifier.of("aimassist", "main"))));
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
+
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommandManager.literal("aim")
+                        .executes(ctx -> { setEnabled(ctx.getSource(), !enabled); return 1; })
+                        .then(ClientCommandManager.literal("on")
+                                .executes(ctx -> { setEnabled(ctx.getSource(), true); return 1; }))
+                        .then(ClientCommandManager.literal("off")
+                                .executes(ctx -> { setEnabled(ctx.getSource(), false); return 1; }))));
+    }
+
+    private static void setEnabled(FabricClientCommandSource source, boolean value) {
+        enabled = value;
+        source.sendFeedback(Text.literal("AimAssist: " + (enabled ? "ON" : "OFF")));
     }
 
     private void onTick(MinecraftClient client) {
@@ -51,6 +71,8 @@ public class AimAssistClient implements ClientModInitializer {
 
         if (!enabled || client.currentScreen != null) return;
         if (SINGLEPLAYER_ONLY && !client.isInSingleplayer()) return;
+
+        if (AUTO_ATTACK) tryAttack(client, player);
 
         Vec3d eye = player.getEyePos();
         Vec3d bestPoint = null;
@@ -108,4 +130,13 @@ public class AimAssistClient implements ClientModInitializer {
         player.setYaw(newYaw);
         player.setPitch(newPitch);
     }
-          }
+
+    private void tryAttack(MinecraftClient client, ClientPlayerEntity player) {
+        if (client.interactionManager == null) return;
+        if (!(client.crosshairTarget instanceof EntityHitResult hit)) return;
+        if (!(hit.getEntity() instanceof HostileEntity mob) || !mob.isAlive()) return;
+        if (player.getAttackCooldownProgress(0.5f) < 1.0f) return;
+        client.interactionManager.attackEntity(player, mob);
+        player.swingHand(Hand.MAIN_HAND);
+    }
+            }
